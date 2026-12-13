@@ -240,6 +240,8 @@ namespace umbriel {
     // Transfer a live MoveGrab (past its threshold, non-pinned, non-toplevel-drag) to the overview so opening the
     // overview mid-drag keeps the window attached to the pointer instead of cancelling the grab.
     std::optional<OverviewDragHandoff> takeMoveGrabForOverview();
+    // Resume a live card drag on the desktop after the overview closes while the button is still held.
+    void adoptOverviewDrag(OverviewDragHandoff handoff);
     void resetMode();
     // Warp the cursor to a layout position and run the motion pipeline (pointer focus, xcursor, pointer-output
     // tracking, idle) without letting pointer crossing replace an explicit keyboard-focus choice. Output actions use it

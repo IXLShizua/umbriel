@@ -874,6 +874,63 @@ namespace umbriel {
     return handoff;
   }
 
+  void Cursor::adoptOverviewDrag(OverviewDragHandoff handoff) {
+    View* view = handoff.view;
+    if (view == nullptr || !view->mapped() || handoff.button == 0) {
+      return;
+    }
+    if (!isPassthrough()) {
+      resetMode();
+    }
+    const bool tiled = view->tiled();
+    const bool pinned = !tiled && view->pinned();
+    const bool tiledUnderneath = tiled || (pinned && view->restoresTiledOnUnpin());
+    const bool stackingLayout =
+        !tiled && !pinned && view->workspace() != nullptr && view->workspace()->layoutMode() == LayoutMode::Stacking;
+    setActiveConstraint(nullptr);
+    MoveGrab grab{
+        .view = view,
+        .offsetX = handoff.offsetX,
+        .offsetY = handoff.offsetY,
+        .target = tiled ? DragTarget::Tiled : (pinned ? DragTarget::Pinned : DragTarget::Floating),
+        .stackingLayout = stackingLayout,
+        .unpinned = tiledUnderneath ? DragTarget::Tiled : DragTarget::Floating,
+        .sourceWorkspace = handoff.sourceWorkspace,
+        .sourceColumn = handoff.sourceColumn,
+        .sourceRow = handoff.sourceRow,
+        .sourceWidth = handoff.sourceWidth,
+        .sourceHeights = std::move(handoff.sourceHeights),
+        .drop = {},
+        .region = std::nullopt,
+        .preDragX = view->layoutTargetX(),
+        .preDragY = view->layoutTargetY(),
+        .preDragArea = view->floatingUsableArea(),
+        .pending = false,
+        .startX = m_cursor->x,
+        .startY = m_cursor->y,
+        .lastX = m_cursor->x,
+        .lastY = m_cursor->y,
+        .tabGroup = std::move(handoff.tabGroup),
+    };
+    if (grab.sourceWorkspace != nullptr) {
+      grab.drop = {
+          .workspace = grab.sourceWorkspace,
+          .column = std::max(0, grab.sourceColumn),
+      };
+    }
+    view->setDragPosition(
+        static_cast<int>(std::lround(m_cursor->x - grab.offsetX)),
+        static_cast<int>(std::lround(m_cursor->y - grab.offsetY)), grab.stackingLayout
+    );
+    view->enterDragPresentation();
+    grab.physics = view->beginDragPhysics(grab.offsetX, grab.offsetY);
+    m_grab = std::move(grab);
+    m_grabButton = handoff.button;
+    presentGrabbedViewSpanning();
+    updateDropTarget();
+    updateInteractiveCursor(view);
+  }
+
   void Cursor::resetMode() {
     clearDropZonePreview();
     hideMoveHint();

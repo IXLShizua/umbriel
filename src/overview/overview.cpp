@@ -2433,9 +2433,6 @@ namespace umbriel {
     // A close releases any navigation mid-gesture. Input events carry monotonic milliseconds, so the release sample
     // shares their clock and bleeds the speed of fingers that came to rest before the close.
     endNavigation(false, monotonicMsec(), m_navigationSource);
-    if (m_dragCard != nullptr) {
-      endDrag(false);
-    }
     if (m_spreadDragCard != nullptr) {
       endSpreadDrag(nullptr);
     }
@@ -2552,7 +2549,7 @@ namespace umbriel {
     }
     if (zoomTicked || rowTicked || spreadTicked || m_cardPresentationDirty) {
       applyProgress();
-      if ((zoomTicked || rowTicked) && m_dragCard != nullptr) {
+      if ((zoomTicked || rowTicked) && m_dragCard != nullptr && !m_closing) {
         refreshDragTarget();
       }
     }
@@ -2601,6 +2598,37 @@ namespace umbriel {
         carried.emplace_back(group, std::clamp(row.current() - row.target(), -1.0, 1.0), row.velocity());
       }
     }
+    std::optional<OverviewDragHandoff> dragHandoff;
+    if (m_dragCard != nullptr && m_dragCard->view != nullptr && m_dragCard->view->mapped()) {
+      dragHandoff = OverviewDragHandoff{
+          .view = m_dragCard->view,
+          .button = m_dragButton != 0 ? m_dragButton : BTN_LEFT,
+          .pointerX = m_dragPointerX,
+          .pointerY = m_dragPointerY,
+          .offsetX = m_dragOffsetX,
+          .offsetY = m_dragOffsetY,
+          .sourceWorkspace = m_dragSourceWorkspace,
+          .sourceColumn = m_dragSourceColumn,
+          .sourceRow = m_dragSourceRow,
+          .sourceWidth = m_dragSourceWidth,
+          .sourceHeights = std::move(m_dragSourceHeights),
+          .tabGroup = std::move(m_dragTabGroup),
+      };
+      m_dragCard = nullptr;
+      m_dragButton = 0;
+      m_drop = {};
+      m_dropWorkspaceGroup = nullptr;
+      m_dragSourceWorkspace = nullptr;
+      m_dragSourceColumn = -1;
+      m_dragSourceRow = -1;
+      m_dragSourceWidth.reset();
+      m_dragSourceHeights = {};
+      m_dragTabGroup = {};
+      m_server->cursor()->overrideCursor(nullptr);
+      m_server->cursor()->handleDataDragEnded();
+    } else if (m_dragCard != nullptr) {
+      endDrag(false, false);
+    }
     teardown();
     // Real trees are visible again: settle each active workspace so window
     // positions match where the cards landed.
@@ -2618,7 +2646,11 @@ namespace umbriel {
       }
     }
     restoreFocus(focus);
-    if (warpCursor && focus != nullptr && focus->mapped() && seatFocusedWindow(*m_server) == focus->inputDelegate()) {
+    if (dragHandoff) {
+      m_server->cursor()->adoptOverviewDrag(std::move(*dragHandoff));
+    } else if (
+        warpCursor && focus != nullptr && focus->mapped() && seatFocusedWindow(*m_server) == focus->inputDelegate()
+    ) {
       m_server->cursor()->warpToView(*focus);
     }
   }
@@ -3441,7 +3473,11 @@ namespace umbriel {
       cancelNavigation();
     }
     if (!interactive()) {
-      return true; // Swallow everything while zooming back in.
+      if (!pressed && m_dragCard != nullptr && button == m_dragButton) {
+        updateDrag(lx, ly);
+        endDrag(true);
+      }
+      return true; // Swallow everything else while zooming back in.
     }
 
     if (!pressed) {
@@ -3536,6 +3572,18 @@ namespace umbriel {
 
   void Overview::handleMotion(double lx, double ly, uint32_t timeMsec, bool positionChanged) {
     if (!interactive()) {
+      if (m_dragCard != nullptr && positionChanged) {
+        const double z = zoom();
+        m_dragPointerX = lx;
+        m_dragPointerY = ly;
+        m_dragCard->presentedBox.x = lx - m_dragOffsetX * z;
+        m_dragCard->presentedBox.y = ly - m_dragOffsetY * z;
+        m_dragCard->box.x = static_cast<int>(std::lround(m_dragCard->presentedBox.x));
+        m_dragCard->box.y = static_cast<int>(std::lround(m_dragCard->presentedBox.y));
+        wlr_scene_node_set_position(&m_dragCard->tree->node, m_dragCard->box.x, m_dragCard->box.y);
+        presentPreviewNode(&m_dragCard->tree->node, m_dragCard->box, m_dragCard->presentedBox);
+        scheduleFrames();
+      }
       return;
     }
     updateCloseHover(lx, ly);
@@ -4253,6 +4301,9 @@ namespace umbriel {
     };
     switch (keysym) {
     case XKB_KEY_Escape:
+      if (m_dragCard != nullptr) {
+        endDrag(false);
+      }
       close();
       return true;
     case XKB_KEY_Return:
