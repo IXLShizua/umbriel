@@ -38,6 +38,21 @@ namespace umbriel {
   struct SceneHit;
   struct SsdFrameHit;
 
+  struct OverviewDragHandoff {
+    View* view = nullptr;
+    uint32_t button = 0;
+    double pointerX = 0;
+    double pointerY = 0;
+    double offsetX = 0;
+    double offsetY = 0;
+    Workspace* sourceWorkspace = nullptr;
+    int sourceColumn = -1;
+    int sourceRow = -1;
+    std::optional<DropColumnWidth> sourceWidth;
+    ColumnHeights sourceHeights;
+    LiftedTabGroup tabGroup;
+  };
+
   class Cursor {
     struct PassthroughGrab {};
     // What the drop does with the dragged window. A press of the free mouse
@@ -222,6 +237,9 @@ namespace umbriel {
     // A view is going away: drop the click-pair record that references it. The
     // grab reset paths cover any deferred or promoted press.
     void forgetView(const View* view);
+    // Transfer a live MoveGrab (past its threshold, non-pinned, non-toplevel-drag) to the overview so opening the
+    // overview mid-drag keeps the window attached to the pointer instead of cancelling the grab.
+    std::optional<OverviewDragHandoff> takeMoveGrabForOverview();
     void resetMode();
     // Warp the cursor to a layout position and run the motion pipeline (pointer focus, xcursor, pointer-output
     // tracking, idle) without letting pointer crossing replace an explicit keyboard-focus choice. Output actions use it
