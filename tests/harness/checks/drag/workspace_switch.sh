@@ -108,8 +108,9 @@ if ! window_by_title workspace-drag | jq -e --arg ws2 "$ws2" '.workspace == $ws2
   exit 1
 fi
 
-# A switch without animation also leaves the held window visible. Opening the overview cancels the grab; closing it
-# must then hide the window on its inactive source, until that workspace becomes active again.
+# A switch without animation also leaves the held window visible. Opening the overview hands off the held drag, and
+# closing the overview before release cancels it; closing must then hide the window on its inactive source, until that
+# workspace becomes active again.
 sed -i '/^\[animation.workspaces\]/,/^\[colors\]/{s/^enabled = true$/enabled = false/;}' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 pointer_hold 1280 720 mod logo move 580 300 press 272 move 660 300 -- release 272 mod none
@@ -118,8 +119,8 @@ assert_drag "second grab" "560 200 400 300"
 "$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 assert_drag "switch without animation" "560 200 400 300"
 "$UMBRIEL" msg overview-open > /dev/null
-pointer_release
 "$UMBRIEL" msg overview-close > /dev/null
+pointer_release
 "$UMBRIEL" clock-advance 2000
 "$UMBRIEL" settle
 grim "$IMAGE"

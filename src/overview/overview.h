@@ -39,6 +39,7 @@ namespace umbriel {
   enum class KeybindAction;
   class LayerSurface;
   class Output;
+  struct OverviewDragHandoff;
   class Server;
   class View;
   class Workspace;
@@ -562,6 +563,7 @@ namespace umbriel {
     void clearMiddlePress();
 
     void beginDrag();
+    void adoptDrag(OverviewDragHandoff handoff);
     void updateDrag(double lx, double ly);
     void endDrag(bool drop, bool animate = true);
     // Edge scroll can leave a filmstrip between rows under a held card. Once the drag ends, every output's rows not
@@ -640,9 +642,11 @@ namespace umbriel {
     bool m_middleScrolling = false;
 
     Card* m_dragCard = nullptr;
+    uint32_t m_dragButton = 0;
     // Last pointer position the drag followed; refreshDragTarget() re-resolves the drop from it.
     double m_dragPointerX = 0;
     double m_dragPointerY = 0;
+    // Grab offset in world (zoom = 1) coordinates so the grabbed point stays under the pointer while zoom animates.
     double m_dragOffsetX = 0;
     double m_dragOffsetY = 0;
     Workspace* m_dragSourceWorkspace = nullptr;

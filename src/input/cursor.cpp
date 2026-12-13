@@ -836,6 +836,44 @@ namespace umbriel {
     }
   }
 
+  std::optional<OverviewDragHandoff> Cursor::takeMoveGrabForOverview() {
+    auto* grab = std::get_if<MoveGrab>(&m_grab);
+    if (grab == nullptr
+        || grab->pending
+        || grab->view == nullptr
+        || !grab->view->mapped()
+        || grab->view->pinned()
+        || m_toplevelDrag) {
+      return std::nullopt;
+    }
+    clearDropZonePreview();
+    hideMoveHint();
+    cancelDataDragEdgeScroll();
+    if (grab->physics) {
+      grab->view->endDragPhysics();
+    }
+    OverviewDragHandoff handoff{
+        .view = grab->view,
+        .button = m_grabButton,
+        .pointerX = m_cursor->x,
+        .pointerY = m_cursor->y,
+        .offsetX = grab->offsetX,
+        .offsetY = grab->offsetY,
+        .sourceWorkspace = grab->sourceWorkspace,
+        .sourceColumn = grab->sourceColumn,
+        .sourceRow = grab->sourceRow,
+        .sourceWidth = grab->sourceWidth,
+        .sourceHeights = std::move(grab->sourceHeights),
+        .tabGroup = std::move(grab->tabGroup),
+    };
+    m_grab = PassthroughGrab{};
+    m_grabButton = 0;
+    handoff.view->restoreHomePresentation();
+    handoff.view->closeReleaseRehomeWindow();
+    refreshInteractiveCursor();
+    return handoff;
+  }
+
   void Cursor::resetMode() {
     clearDropZonePreview();
     hideMoveHint();

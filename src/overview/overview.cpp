@@ -443,10 +443,11 @@ namespace umbriel {
     const wlr_fbox fractionalWorld = card.view->fractionalPresentedBox();
     wlr_fbox presented{};
     if (&card == m_dragCard) {
-      // The drag owns the card origin; only the scale still tracks progress.
+      // The drag owns the card origin; scale the world grab offset with zoom so the grabbed point stays under the
+      // pointer while the overview zooms in or out.
       presented = {
-          m_dragPointerX - m_dragOffsetX,
-          m_dragPointerY - m_dragOffsetY,
+          m_dragPointerX - m_dragOffsetX * z,
+          m_dragPointerY - m_dragOffsetY * z,
           std::max(1.0, fractionalWorld.width * z),
           std::max(1.0, fractionalWorld.height * z),
       };
@@ -2245,6 +2246,10 @@ namespace umbriel {
       kLog.debug("overview open ignored during active client drag");
       return false;
     }
+    std::optional<OverviewDragHandoff> dragHandoff;
+    if (!m_spread) {
+      dragHandoff = m_server->cursor()->takeMoveGrabForOverview();
+    }
     m_server->cursor()->resetMode();
     // An in-flight three-finger switch settles on the filmstrip instead of the hidden desktop slide.
     const Gestures::SwitchPick switchPick = m_server->gestures()->pickSwitchForOverview();
@@ -2337,6 +2342,9 @@ namespace umbriel {
     m_server->cursor()->clearConstraint();
 
     applyProgress();
+    if (dragHandoff) {
+      adoptDrag(std::move(*dragHandoff));
+    }
     m_server->sceneRoots().setEnabled(SceneRoot::OverviewBlur, true);
     for (const auto& state : m_outputs) {
       state->output->markBlurBackgroundDirty();
@@ -2544,7 +2552,7 @@ namespace umbriel {
     }
     if (zoomTicked || rowTicked || spreadTicked || m_cardPresentationDirty) {
       applyProgress();
-      if (rowTicked && m_dragCard != nullptr) {
+      if ((zoomTicked || rowTicked) && m_dragCard != nullptr) {
         refreshDragTarget();
       }
     }
@@ -3451,6 +3459,10 @@ namespace umbriel {
         }
         return true;
       }
+      if (m_dragCard != nullptr && button == m_dragButton) {
+        endDrag(true);
+        return true;
+      }
       if (button != BTN_LEFT) {
         return true;
       }
@@ -3463,7 +3475,6 @@ namespace umbriel {
         return true;
       }
       if (m_dragCard != nullptr) {
-        endDrag(true);
         return true;
       }
       Card* card = m_pressCard;
@@ -4275,11 +4286,13 @@ namespace umbriel {
       return;
     }
     View* view = card->view;
+    const double z = std::max(0.001, zoom());
     m_dragCard = card;
+    m_dragButton = BTN_LEFT;
     m_dragPointerX = m_pressX;
     m_dragPointerY = m_pressY;
-    m_dragOffsetX = m_pressX - card->presentedBox.x;
-    m_dragOffsetY = m_pressY - card->presentedBox.y;
+    m_dragOffsetX = (m_pressX - card->presentedBox.x) / z;
+    m_dragOffsetY = (m_pressY - card->presentedBox.y) / z;
     m_dragSourceWorkspace = view->workspace();
     m_dragSourceColumn = -1;
     m_dragSourceRow = -1;
@@ -4307,6 +4320,56 @@ namespace umbriel {
     if (card->owner != nullptr && previewMetrics(*card->owner, *m_server, zoom(), metrics)) {
       layoutCard(*card, metrics, card->owner->rowScroll.current(), liveTargetView());
     }
+    m_server->cursor()->overrideCursor("grabbing");
+  }
+
+  void Overview::adoptDrag(OverviewDragHandoff handoff) {
+    View* view = handoff.view;
+    Card* card = view != nullptr && view->mapped() ? findCard(view) : nullptr;
+    if (card == nullptr) {
+      if (view != nullptr
+          && view->mapped()
+          && view->tiled()
+          && handoff.sourceWorkspace != nullptr
+          && handoff.sourceColumn >= 0
+          && view->workspace() == handoff.sourceWorkspace
+          && handoff.sourceWorkspace->layout().columnOf(view) < 0) {
+        returnTile(
+            *handoff.sourceWorkspace, *view, handoff.sourceColumn, handoff.sourceRow, handoff.sourceWidth,
+            handoff.sourceHeights
+        );
+        handoff.sourceWorkspace->markArrange(false);
+      }
+      if (view != nullptr && !handoff.tabGroup.tabs.empty()) {
+        landTabGroup(*view, handoff.tabGroup, /*closing=*/!view->mapped());
+      }
+      if (view != nullptr && view->mapped() && view->workspace() != nullptr) {
+        restoreColumnHeights(*view->workspace(), *view, handoff.sourceHeights, /*animate=*/false);
+      }
+      return;
+    }
+    m_dragCard = card;
+    m_dragButton = handoff.button != 0 ? handoff.button : BTN_LEFT;
+    m_dragPointerX = handoff.pointerX;
+    m_dragPointerY = handoff.pointerY;
+    m_dragOffsetX = handoff.offsetX;
+    m_dragOffsetY = handoff.offsetY;
+    m_dragSourceWorkspace = handoff.sourceWorkspace;
+    m_dragSourceColumn = handoff.sourceColumn;
+    m_dragSourceRow = handoff.sourceRow;
+    m_dragSourceWidth = handoff.sourceWidth;
+    m_dragSourceHeights = std::move(handoff.sourceHeights);
+    m_dragTabGroup = std::move(handoff.tabGroup);
+    m_drop = {};
+    m_dropWorkspaceGroup = nullptr;
+
+    wlr_scene_node_reparent(&card->tree->node, m_tree);
+    wlr_scene_node_raise_to_top(&card->tree->node);
+    PreviewMetrics metrics{};
+    if (card->owner != nullptr && previewMetrics(*card->owner, *m_server, zoom(), metrics)) {
+      layoutCard(*card, metrics, card->owner->rowScroll.current(), liveTargetView());
+    }
+    updateDrag(m_dragPointerX, m_dragPointerY);
     m_server->cursor()->overrideCursor("grabbing");
   }
 
@@ -4365,10 +4428,11 @@ namespace umbriel {
 
   void Overview::updateDrag(double lx, double ly) {
     Card* card = m_dragCard;
+    const double z = zoom();
     m_dragPointerX = lx;
     m_dragPointerY = ly;
-    card->presentedBox.x = lx - m_dragOffsetX;
-    card->presentedBox.y = ly - m_dragOffsetY;
+    card->presentedBox.x = lx - m_dragOffsetX * z;
+    card->presentedBox.y = ly - m_dragOffsetY * z;
     card->box.x = static_cast<int>(std::lround(card->presentedBox.x));
     card->box.y = static_cast<int>(std::lround(card->presentedBox.y));
     wlr_scene_node_set_position(&card->tree->node, card->box.x, card->box.y);
@@ -4474,6 +4538,7 @@ namespace umbriel {
     };
 
     m_dragCard = nullptr;
+    m_dragButton = 0;
     m_drop = {};
     m_dropWorkspaceGroup = nullptr;
     hideDropHint();
