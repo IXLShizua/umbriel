@@ -14,6 +14,7 @@
 // clang-format off
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include "wlr.h"
 // clang-format on
 
@@ -23,7 +24,6 @@ namespace umbriel {
     constexpr int kColumnHintWidth = 300;
     constexpr int kRowHintEdgeHeight = 150;
     constexpr int kRowHintMidHeight = 300;
-    constexpr int kScrollingEdgeDropWidth = 32;
 
     struct ScrollingTarget {
       int column = 0;
@@ -56,7 +56,10 @@ namespace umbriel {
 
       int hintPrimary = 0;
       if (columnCount == 0) {
-        hintPrimary = 0;
+        hintPrimary = workspace.layoutConfig().scrolling.centerFocused == CenterFocusedColumn::Always
+            ? (viewportPrimary - kColumnHintWidth) / 2
+            : 0;
+        scroll = 0.0;
       } else if (clampedGap <= 0) {
         hintPrimary = layout.columnX(0, viewportPrimary) - gap - kColumnHintWidth;
       } else if (clampedGap >= columnCount) {
@@ -200,20 +203,9 @@ namespace umbriel {
       }
       return result;
     }
-    bool atStripStartEdge(double primaryWorld, int primaryOrigin) {
-      return primaryWorld >= static_cast<double>(primaryOrigin - kScrollingEdgeDropWidth)
-          && primaryWorld <= static_cast<double>(primaryOrigin + kScrollingEdgeDropWidth);
-    }
-
-    bool atStripEndEdge(double primaryWorld, int primaryOrigin, int primaryExtent) {
-      const int edge = primaryOrigin + primaryExtent;
-      return primaryWorld >= static_cast<double>(edge - kScrollingEdgeDropWidth)
-          && primaryWorld <= static_cast<double>(edge + kScrollingEdgeDropWidth);
-    }
-
     ScrollingTarget computeScrollingTarget(
-        const Workspace& workspace, const ScrollingLayout& layout, const wlr_box& usable, const wlr_box& visible,
-        double scroll, double worldX, double worldY, const DropTargetOptions& options
+        const Workspace& workspace, const ScrollingLayout& layout, const wlr_box& usable, double scroll, double worldX,
+        double worldY, const DropTargetOptions& options
     ) {
       const bool v = workspace.scrollingVertical();
       const int edgePad = workspace.layoutConfig().edgePad;
@@ -226,28 +218,71 @@ namespace umbriel {
       const int crossOrigin = v ? usable.x : usable.y;
       const int crossExtent = v ? usable.width : usable.height;
 
-      // Reserve a bounded band around the viewport's primary edges as stable
-      // prepend and append targets when the strip overflows. Overview cards
-      // projected beyond the viewport remain ordinary content targets.
-      if (options.reserveScrollingViewportEdges && columnCount > 0 && layout.maxScroll(viewportPrimary) > 0) {
-        const int visiblePrimaryOrigin = v ? visible.y : visible.x;
-        const int visiblePrimaryExtent = v ? visible.height : visible.width;
-        if (atStripStartEdge(primaryWorld, visiblePrimaryOrigin)) {
+      const double layoutPrimary = primaryWorld - primaryOrigin - edgePad + scroll;
+
+      if (!options.endpointGapsOutsideColumns) {
+        // Match niri's nearest-boundary Voronoi selection: compare distance to the closest column gap against distance
+        // to the closest row boundary inside the column containing the pointer.
+        const double stripPrimary = layoutPrimary + totalGap / 2.0;
+        const double stripCross = (crossWorld - crossOrigin - edgePad) + totalGap / 2.0;
+        if (columnCount == 0 || stripPrimary < 0.0) {
           return {.column = 0, .row = -1};
         }
-        if (atStripEndEdge(primaryWorld, visiblePrimaryOrigin, visiblePrimaryExtent)) {
-          return {.column = columnCount, .row = -1};
-        }
-      }
 
-      const double layoutPrimary = primaryWorld - primaryOrigin - edgePad + scroll;
+        int closestGap = 0;
+        double vertDist = std::numeric_limits<double>::infinity();
+        for (int gap = 0; gap <= columnCount; ++gap) {
+          const double dist = std::abs(layout.columnX(gap, viewportPrimary) - stripPrimary);
+          if (dist < vertDist) {
+            closestGap = gap;
+            vertDist = dist;
+          }
+        }
+
+        int colIdx = 0;
+        for (int i = 0; i <= columnCount; ++i) {
+          if (layout.columnX(i, viewportPrimary) <= stripPrimary) {
+            colIdx = i;
+          } else {
+            break;
+          }
+        }
+        if (colIdx >= columnCount) {
+          return {.column = closestGap, .row = -1};
+        }
+
+        const Column& column = layout.columns()[static_cast<size_t>(colIdx)];
+        const int rowCount = static_cast<int>(column.views.size());
+        int closestRow = 0;
+        double horDist = std::abs(stripCross);
+        for (int row = 1; row <= rowCount; ++row) {
+          if (row < rowCount) {
+            if (const TabGroup* group = column.tabs.groupAt(static_cast<size_t>(row));
+                group != nullptr && static_cast<size_t>(row) > group->first) {
+              continue;
+            }
+          }
+          const wlr_box target = row == rowCount ? wlr_box{} : layout.targetBox(column.views[static_cast<size_t>(row)]);
+          const double gapCross = row == rowCount
+              ? static_cast<double>(crossExtent - 2 * edgePad + totalGap)
+              : static_cast<double>((v ? target.x : target.y) - crossOrigin - edgePad);
+          const double dist = std::abs(gapCross - stripCross);
+          if (dist < horDist) {
+            closestRow = row;
+            horDist = dist;
+          }
+        }
+        if (vertDist <= horDist) {
+          return {.column = closestGap, .row = -1};
+        }
+        return {.column = colIdx, .row = closestRow};
+      }
 
       for (int columnIndex = 0; columnIndex < columnCount; ++columnIndex) {
         const int columnPrimary = layout.columnX(columnIndex, viewportPrimary);
         const int columnExtent = layout.columnWidth(columnIndex, viewportPrimary);
-        const double leadingFraction = options.endpointGapsOutsideColumns && columnIndex == 0 ? 0.0 : 0.2;
-        const double trailingFraction =
-            options.endpointGapsOutsideColumns && columnIndex == columnCount - 1 ? 1.0 : 0.8;
+        const double leadingFraction = columnIndex == 0 ? 0.0 : 0.2;
+        const double trailingFraction = columnIndex == columnCount - 1 ? 1.0 : 0.8;
         if (layoutPrimary < columnPrimary + columnExtent * leadingFraction
             || layoutPrimary > columnPrimary + columnExtent * trailingFraction) {
           continue;
@@ -555,71 +590,23 @@ namespace umbriel {
     } else if (const ScrollingLayout* scrolling = workspace.scrollingLayout()) {
       const ScrollingLayout& layout = *scrolling;
       const double scroll = layout.scroll();
-      const ScrollingTarget target =
-          computeScrollingTarget(workspace, layout, usable, visible, scroll, worldX, worldY, options);
+      const ScrollingTarget target = computeScrollingTarget(workspace, layout, usable, scroll, worldX, worldY, options);
       result.column = target.column;
       result.row = target.row;
       if (target.row >= 0) {
         result.hintBox = stackHintBox(workspace, layout, usable, target.column, target.row, scroll);
       } else {
-        const bool v = workspace.scrollingVertical();
-        const double primaryWorld = v ? worldY : worldX;
-        const int primaryOrigin = v ? visible.y : visible.x;
-        const int primaryExtent = v ? visible.height : visible.width;
-        const int edgePad = workspace.layoutConfig().edgePad;
-        const auto startEdgeHint = [&]() {
-          return v
-              ? wlr_box{
-                    .x = usable.x + edgePad,
-                    .y = visible.y,
-                    .width = std::max(1, usable.width - 2 * edgePad),
-                    .height = kColumnHintWidth,
-                }
-              : wlr_box{
-                    .x = visible.x,
-                    .y = usable.y + edgePad,
-                    .width = kColumnHintWidth,
-                    .height = std::max(1, usable.height - 2 * edgePad),
-                };
-        };
-        const auto endEdgeHint = [&]() {
-          return v
-              ? wlr_box{
-                    .x = usable.x + edgePad,
-                    .y = visible.y + visible.height - kColumnHintWidth,
-                    .width = std::max(1, usable.width - 2 * edgePad),
-                    .height = kColumnHintWidth,
-                }
-              : wlr_box{
-                    .x = visible.x + visible.width - kColumnHintWidth,
-                    .y = usable.y + edgePad,
-                    .width = kColumnHintWidth,
-                    .height = std::max(1, usable.height - 2 * edgePad),
-                };
-        };
-        if (options.reserveScrollingViewportEdges
-            && target.column == 0
-            && !layout.columns().empty()
-            && atStripStartEdge(primaryWorld, primaryOrigin)) {
-          result.hintBox = startEdgeHint();
-        } else if (
-            options.reserveScrollingViewportEdges
-            && target.column == static_cast<int>(layout.columns().size())
-            && atStripEndEdge(primaryWorld, primaryOrigin, primaryExtent)
-        ) {
-          result.hintBox = endEdgeHint();
-        } else {
-          result.hintBox = columnHintBox(workspace, layout, usable, target.column, scroll);
-          if (options.clipHintToUsable && options.reserveScrollingViewportEdges && !layout.columns().empty()) {
-            const wlr_box clipped = clampHintBox(result.hintBox, visible);
-            if (clipped.width <= 0 || clipped.height <= 0) {
-              if (target.column == 0) {
-                result.hintBox = startEdgeHint();
-              } else if (target.column == static_cast<int>(layout.columns().size())) {
-                result.hintBox = endEdgeHint();
-              }
-            }
-          }
+        result.hintBox = columnHintBox(workspace, layout, usable, target.column, scroll);
+        if (options.clipHintToUsable) {
+          // Keep at least half of a new-column hint protruding into the visible area along the scrolling axis (as in
+          // niri) so outer edges remain uniform 150px strips without clipping away or snapping widths.
+          const bool v = workspace.scrollingVertical();
+          int& primary = v ? result.hintBox.y : result.hintBox.x;
+          const int visibleOrigin = v ? visible.y : visible.x;
+          const int visibleExtent = v ? visible.height : visible.width;
+          primary = std::clamp(
+              primary, visibleOrigin - kColumnHintWidth / 2, visibleOrigin + visibleExtent - kColumnHintWidth / 2
+          );
         }
       }
     } else {

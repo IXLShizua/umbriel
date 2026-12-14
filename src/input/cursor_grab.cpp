@@ -5,6 +5,7 @@
 #include "input/gestures.h"
 #include "input/seat.h"
 #include "input/toplevel_drag.h"
+#include "layer/layer_surface.h"
 #include "layout/layout.h"
 #include "layout/scrolling.h"
 #include "output/output.h"
@@ -569,7 +570,10 @@ namespace umbriel {
     wlr_surface* surface = nullptr;
     LayerSurface* layer = nullptr;
     m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-    if (layer != nullptr) {
+    if (layer != nullptr
+        && layer->layerSurface() != nullptr
+        && layer->layerSurface()->current.layer >= ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
+      hideMoveHint();
       return;
     }
 
@@ -581,7 +585,6 @@ namespace umbriel {
         *workspace, m_cursor->x, m_cursor->y, grab->view,
         DropTargetOptions{
             .clipHintToUsable = true,
-            .reserveScrollingViewportEdges = true,
             .endpointGapsOutsideColumns = false,
         }
     );

@@ -7,7 +7,6 @@
 
 // clang-format off
 #include <algorithm>
-#include <cmath>
 #include "wlr.h"
 // clang-format on
 
@@ -15,7 +14,6 @@ namespace umbriel {
 
   namespace {
     constexpr int kFadeMs = 100;
-    constexpr int kMorphMs = 75;
 
     bool sameBox(const wlr_box& left, const wlr_box& right) {
       return left.x == right.x && left.y == right.y && left.width == right.width && left.height == right.height;
@@ -59,22 +57,11 @@ namespace umbriel {
 
     if (!m_visible) {
       wlr_scene_node_set_enabled(&m_tree->node, true);
-      m_x.snap(box.x);
-      m_y.snap(box.y);
-      m_w.snap(box.width);
-      m_h.snap(box.height);
       m_targetBox = box;
       m_alpha.snap(0.0);
       m_alpha.retarget(1.0, kFadeMs, Easing::EaseOutCubic);
       m_visible = true;
-    } else if (output != m_output) {
-      m_x.snap(box.x);
-      m_y.snap(box.y);
-      m_w.snap(box.width);
-      m_h.snap(box.height);
-      m_targetBox = box;
-    } else if (!sameBox(box, m_targetBox)) {
-      retargetGeometry(box);
+    } else if (output != m_output || !sameBox(box, m_targetBox)) {
       m_targetBox = box;
     }
 
@@ -94,32 +81,17 @@ namespace umbriel {
   }
 
   bool HintRect::tickAnimations(double nowMsec) {
-    const bool alphaTicked = m_alpha.tick(nowMsec);
-    const bool xTicked = m_x.tick(nowMsec);
-    const bool yTicked = m_y.tick(nowMsec);
-    const bool widthTicked = m_w.tick(nowMsec);
-    const bool heightTicked = m_h.tick(nowMsec);
-    const bool geometryTicked = xTicked || yTicked || widthTicked || heightTicked;
-    if (alphaTicked || geometryTicked) {
+    if (m_alpha.tick(nowMsec)) {
       applyState();
     }
     return hasActiveAnimations();
   }
 
-  bool HintRect::hasActiveAnimations() const {
-    return m_alpha.animating() || m_x.animating() || m_y.animating() || m_w.animating() || m_h.animating();
-  }
-
-  void HintRect::retargetGeometry(const wlr_box& box) {
-    m_x.retarget(box.x, kMorphMs, Easing::EaseOutCubic);
-    m_y.retarget(box.y, kMorphMs, Easing::EaseOutCubic);
-    m_w.retarget(box.width, kMorphMs, Easing::EaseOutCubic);
-    m_h.retarget(box.height, kMorphMs, Easing::EaseOutCubic);
-  }
+  bool HintRect::hasActiveAnimations() const { return m_alpha.animating(); }
 
   void HintRect::applyState() {
-    wlr_scene_node_set_position(&m_tree->node, std::lround(m_x.current()), std::lround(m_y.current()));
-    wlr_scene_rect_set_size(m_rect, std::max(1L, std::lround(m_w.current())), std::max(1L, std::lround(m_h.current())));
+    wlr_scene_node_set_position(&m_tree->node, m_targetBox.x, m_targetBox.y);
+    wlr_scene_rect_set_size(m_rect, std::max(1, m_targetBox.width), std::max(1, m_targetBox.height));
     float color[4]{};
     premultiplied(color, config().colors.insertHint, static_cast<float>(m_alpha.current()));
     wlr_scene_rect_set_color(m_rect, color);

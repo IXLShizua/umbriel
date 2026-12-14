@@ -24,7 +24,6 @@ namespace umbriel {
 
   struct DropTargetOptions {
     bool clipHintToUsable = true;
-    bool reserveScrollingViewportEdges = true;
     bool endpointGapsOutsideColumns = false;
   };
   // Captures the width owned by a single-view scrolling column before a drag

@@ -4531,7 +4531,6 @@ namespace umbriel {
           *workspace, worldX, worldY, card->view,
           DropTargetOptions{
               .clipHintToUsable = !scrolling,
-              .reserveScrollingViewportEdges = false,
               .endpointGapsOutsideColumns = scrolling,
           }
       );

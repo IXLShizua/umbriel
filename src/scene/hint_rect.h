@@ -16,9 +16,8 @@ namespace umbriel {
   class Output;
   class Server;
 
-  // Animated drop-target indicator: a rounded rect that fades in on appear and morphs between target boxes. Hiding is
-  // immediate, so the hint never lingers over the window a released drag settles into. Alpha and geometry are written
-  // only from tickAnimations (plus snap points), never ad hoc.
+  // Drop-target indicator: a rounded rect that fades in on appear and snaps directly between target boxes. Hiding is
+  // immediate, so the hint never lingers over the window a released drag settles into.
   class HintRect : public Animatable {
   public:
     HintRect(Server& server, wlr_scene_tree* parent);
@@ -37,7 +36,6 @@ namespace umbriel {
 
   private:
     void ensureScene();
-    void retargetGeometry(const wlr_box& box);
     void applyState();
 
     Server* m_server = nullptr;
@@ -46,10 +44,6 @@ namespace umbriel {
     wlr_scene_rect* m_rect = nullptr;
     Output* m_output = nullptr;
     AnimatedValue m_alpha;
-    AnimatedValue m_x;
-    AnimatedValue m_y;
-    AnimatedValue m_w;
-    AnimatedValue m_h;
     wlr_box m_targetBox{};
     bool m_visible = false;
   };
