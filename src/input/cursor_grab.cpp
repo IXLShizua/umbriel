@@ -12,6 +12,7 @@
 #include "scene/hint_rect.h"
 #include "scene/node.h"
 #include "scene/ssd_frame.h"
+#include "server/scene_roots.h"
 #include "server/server.h"
 #include "view/size_hints.h"
 #include "view/view.h"
@@ -76,6 +77,65 @@ namespace umbriel {
     bool maximizedTile(const View* view) {
       const Workspace* workspace = view->workspace();
       return workspace != nullptr && workspace->layout().maximizedView() == view;
+    }
+
+    int dragElevationRank(SceneRoot root) {
+      switch (root) {
+      case SceneRoot::Scratchpads:
+        return 3;
+      case SceneRoot::Pinned:
+        return 2;
+      case SceneRoot::Fullscreen:
+        return 1;
+      default:
+        return 0;
+      }
+    }
+
+    void syncDragElevation(Server& server, Output* hoveredOutput, const View* draggedView) {
+      std::optional<SceneRoot> target;
+      const auto raiseTarget = [&](SceneRoot candidate) {
+        if (!target.has_value() || dragElevationRank(candidate) > dragElevationRank(*target)) {
+          target = candidate;
+        }
+      };
+      const auto considerView = [&](const View* view) {
+        if (view == nullptr) {
+          return;
+        }
+        if (view->inScratchpad()) {
+          raiseTarget(SceneRoot::Scratchpads);
+        } else if (view->pinned()) {
+          raiseTarget(SceneRoot::Pinned);
+        } else if (view->workspace() != nullptr && view->workspace()->floatingLayerRaised()) {
+          raiseTarget(SceneRoot::Fullscreen);
+        }
+      };
+
+      considerView(draggedView);
+      const wlr_scene_tree* dragTree = server.sceneRoots().tree(SceneRoot::Drag);
+      for (const std::unique_ptr<View>& entry : server.views()) {
+        const View* view = entry.get();
+        if (view != nullptr && view->sceneTree() != nullptr && view->sceneTree()->node.parent == dragTree) {
+          considerView(view);
+        }
+      }
+      if (hoveredOutput != nullptr && hoveredOutput->workspaceGroup() != nullptr) {
+        if (const Workspace* active = hoveredOutput->workspaceGroup()->active()) {
+          for (const View* view : active->allViews()) {
+            if (view != nullptr && view->mapped() && view->layoutFullscreen()) {
+              raiseTarget(SceneRoot::Fullscreen);
+              break;
+            }
+          }
+        }
+      }
+
+      if (target.has_value()) {
+        server.sceneRoots().liftDragAbove(*target);
+      } else {
+        server.sceneRoots().settleDrag();
+      }
     }
   } // namespace
 
@@ -432,6 +492,8 @@ namespace umbriel {
     // clipped to one. Native per-output rendering draws each half.
     view->setNodeEnabled(true);
     view->applyDragPresentation();
+    wlr_output* wlrOutput = wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y);
+    syncDragElevation(*m_server, m_server->outputFromWlr(wlrOutput), view);
   }
 
   void Cursor::beginDrag(MoveGrab& grab) {
@@ -500,6 +562,7 @@ namespace umbriel {
     if (output == nullptr || output->workspaceGroup() == nullptr || output->workspaceGroup()->active() == nullptr) {
       return;
     }
+    syncDragElevation(*m_server, output, grab->view);
 
     double sx = 0;
     double sy = 0;

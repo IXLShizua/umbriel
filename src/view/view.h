@@ -367,6 +367,7 @@ namespace umbriel {
     ViewChromeAttachment* chromeAttachment() const { return m_chromeAttachment.get(); }
     wlr_scene_tree* chromeParent() const { return m_contentTree; }
     // Scratchpad membership: selects the scratchpad border palette and animation event, and matches is_scratchpad.
+    bool inScratchpad() const { return m_inScratchpad; }
     void setInScratchpad(bool scratchpad);
     void animateTo(int x, int y);
     void setPosition(int x, int y);

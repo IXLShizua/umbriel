@@ -567,11 +567,8 @@ namespace umbriel {
         const int primaryOrigin = v ? visible.y : visible.x;
         const int primaryExtent = v ? visible.height : visible.width;
         const int edgePad = workspace.layoutConfig().edgePad;
-        if (options.reserveScrollingViewportEdges
-            && target.column == 0
-            && !layout.columns().empty()
-            && atStripStartEdge(primaryWorld, primaryOrigin)) {
-          result.hintBox = v
+        const auto startEdgeHint = [&]() {
+          return v
               ? wlr_box{
                     .x = usable.x + edgePad,
                     .y = visible.y,
@@ -584,12 +581,9 @@ namespace umbriel {
                     .width = kColumnHintWidth,
                     .height = std::max(1, usable.height - 2 * edgePad),
                 };
-        } else if (
-            options.reserveScrollingViewportEdges
-            && target.column == static_cast<int>(layout.columns().size())
-            && atStripEndEdge(primaryWorld, primaryOrigin, primaryExtent)
-        ) {
-          result.hintBox = v
+        };
+        const auto endEdgeHint = [&]() {
+          return v
               ? wlr_box{
                     .x = usable.x + edgePad,
                     .y = visible.y + visible.height - kColumnHintWidth,
@@ -602,8 +596,30 @@ namespace umbriel {
                     .width = kColumnHintWidth,
                     .height = std::max(1, usable.height - 2 * edgePad),
                 };
+        };
+        if (options.reserveScrollingViewportEdges
+            && target.column == 0
+            && !layout.columns().empty()
+            && atStripStartEdge(primaryWorld, primaryOrigin)) {
+          result.hintBox = startEdgeHint();
+        } else if (
+            options.reserveScrollingViewportEdges
+            && target.column == static_cast<int>(layout.columns().size())
+            && atStripEndEdge(primaryWorld, primaryOrigin, primaryExtent)
+        ) {
+          result.hintBox = endEdgeHint();
         } else {
           result.hintBox = columnHintBox(workspace, layout, usable, target.column, scroll);
+          if (options.clipHintToUsable && options.reserveScrollingViewportEdges && !layout.columns().empty()) {
+            const wlr_box clipped = clampHintBox(result.hintBox, visible);
+            if (clipped.width <= 0 || clipped.height <= 0) {
+              if (target.column == 0) {
+                result.hintBox = startEdgeHint();
+              } else if (target.column == static_cast<int>(layout.columns().size())) {
+                result.hintBox = endEdgeHint();
+              }
+            }
+          }
         }
       }
     } else {
